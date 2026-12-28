@@ -1,0 +1,112 @@
+name: APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.9'
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/chart/app app/src/main/assets
+          cp index.html app/src/main/assets/
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.chart.app'
+            compileSdk 34
+            defaultConfig { applicationId 'com.chart.app'; minSdk 29; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="Разбор графика" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:configChanges="orientation|screenSize|uiMode">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/chart/app/MainActivity.java <<'EOF'
+          package com.chart.app;
+
+          import android.app.Activity;
+          import android.content.*;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.*;
+          import android.widget.Toast;
+          import java.io.*;
+
+          public class MainActivity extends Activity {
+            private ValueCallback<Uri[]> pick;
+
+            @Override protected void onCreate(Bundle state) {
+              super.onCreate(state);
+              WebView web = new WebView(this);
+              setContentView(web);
+              web.getSettings().setJavaScriptEnabled(true);
+              web.getSettings().setDomStorageEnabled(true);
+              web.setWebChromeClient(new WebChromeClient() {
+                @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                  if (pick != null) pick.onReceiveValue(null);
+                  pick = cb;
+                  startActivityForResult(p.createIntent(), 1);
+                  return true;
+                }
+              });
+              web.setDownloadListener((url, agent, disposition, mime, length) -> save(url));
+              try (InputStream in = getAssets().open("index.html")) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                for (int n; (n = in.read(buf)) > 0;) out.write(buf, 0, n);
+                web.loadDataWithBaseURL("https://localhost/", out.toString("UTF-8"), "text/html", "UTF-8", null);
+              } catch (IOException e) { throw new RuntimeException(e); }
+            }
+
+            private void save(String url) {
+              try {
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, "analysis_" + System.currentTimeMillis() + ".png");
+                v.put(MediaStore.MediaColumns.MIME_TYPE, "image/png");
+                Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                try (OutputStream o = getContentResolver().openOutputStream(uri)) {
+                  o.write(Base64.decode(url.substring(url.indexOf(',') + 1), Base64.DEFAULT));
+                }
+                Toast.makeText(this, "Сохранено в галерею", Toast.LENGTH_SHORT).show();
+              } catch (Exception e) {
+                Toast.makeText(this, "Не удалось сохранить", Toast.LENGTH_SHORT).show();
+              }
+            }
+
+            @Override protected void onActivityResult(int req, int res, Intent data) {
+              if (req == 1 && pick != null) {
+                pick.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+                pick = null;
+              }
+            }
+          }
+          EOF
+      - run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v6
+        with:
+          name: chart-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
