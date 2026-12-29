@@ -15,6 +15,9 @@ button:disabled{opacity:.5}
 canvas,#save{max-width:100%;margin-top:10px}
 #out{white-space:pre-wrap;overflow-wrap:anywhere}
 small{display:block;opacity:.75}
+.card{border:1px solid var(--line);border-radius:8px;padding:0 10px;margin:8px 0;white-space:pre-wrap}
+.row{display:flex;gap:6px}
+.row button{padding:8px 4px}
 </style>
 </head>
 <body>
@@ -28,6 +31,9 @@ small{display:block;opacity:.75}
 <small>Это не финансовый совет. Уровни предлагает ИИ, он может ошибаться в цифрах и направлении.</small>
 <p id="out" aria-live="polite"></p>
 <div id="pics"></div>
+<h2>Журнал сделок</h2>
+<p id="stats"></p>
+<div id="journal"></div>
 <script>
 const $ = id => document.getElementById(id);
 // ключ и настройки сохраняются сразу при вводе
@@ -117,6 +123,15 @@ function draw(img, a) {
       lines = [['Вход', t.entry, '#2456c9'], ['Стоп', t.stop, '#d32f2f'], ['Тейк', t.take, '#138a4b']];
     }
     if (scale) picture(img, p, q, title, lines.filter(l => Number(l[1]) > 0));
+    if (t) {
+      const add = button('Добавить в журнал', () => {
+        const list = load();
+        list.unshift({ date: new Date().toLocaleString('ru-RU'), name: `${a.symbol} ${a.timeframe}`,
+          side: t.side, entry: +t.entry, stop: +t.stop, take: +t.take, result: '' });
+        if (store(list)) { add.disabled = true; add.textContent = 'В журнале'; }
+      });
+      $('pics').append(add);
+    }
   });
   if (!scale) text += '\n\nШкала цен не читается, поэтому линии не нарисованы.';
   $('out').textContent = text;
@@ -152,6 +167,51 @@ function picture(img, p, q, title, lines) {
   };
   $('pics').append(head, c, btn);
 }
+
+function button(label, action) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = action;
+  return b;
+}
+function load() {
+  try { return JSON.parse(localStorage.getItem('journal')) || []; } catch (e) { return []; }
+}
+function store(list) {
+  try { localStorage.setItem('journal', JSON.stringify(list)); }
+  catch (e) { $('stats').textContent = 'Не удалось сохранить журнал.'; return false; }
+  show();
+  return true;
+}
+function show() {
+  const list = load();
+  let win = 0, loss = 0, r = 0;
+  $('journal').textContent = '';
+  list.forEach((d, i) => {
+    const rr = Math.abs(d.take - d.entry) / Math.abs(d.entry - d.stop);
+    if (d.result === 'Тейк') { win++; r += rr; }
+    if (d.result === 'Стоп') { loss++; r -= 1; }
+    const card = document.createElement('div'), info = document.createElement('p'), row = document.createElement('div');
+    card.className = 'card';
+    row.className = 'row';
+    info.textContent = `${d.date}\n${d.name} ${d.side}\nВход ${d.entry}, стоп ${d.stop}, тейк ${d.take} (1:${rr.toFixed(1)})\nИтог: ${d.result || 'ждём'}`;
+    for (const res of ['Тейк', 'Стоп', 'Не вошла'])
+      row.append(button(res, () => { const l = load(); l[i].result = res; store(l); }));
+    const del = button('✕', () => {
+      // удаление только по второму нажатию
+      if (del.textContent === '✕') { del.textContent = 'Удалить?'; return; }
+      const l = load(); l.splice(i, 1); store(l);
+    });
+    row.append(del);
+    card.append(info, row);
+    $('journal').append(card);
+  });
+  const done = win + loss;
+  $('stats').textContent = done
+    ? `Закрыто: ${done}. Тейк: ${win}, стоп: ${loss} (${Math.round(win / done * 100)}% в плюс).\nИтог: ${r >= 0 ? '+' : ''}${r.toFixed(1)}R без комиссий. 1R = ваш риск на сделку.`
+    : 'Пока нет закрытых сделок.';
+}
+show();
 </script>
 </body>
 </html>
