@@ -16,6 +16,7 @@ jobs:
         run: |
           mkdir -p app/src/main/java/com/chart/app app/src/main/assets
           cp index.html app/src/main/assets/
+          echo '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' | base64 -d > app/debug.p12
           cat > settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -26,7 +27,8 @@ jobs:
           android {
             namespace 'com.chart.app'
             compileSdk 34
-            defaultConfig { applicationId 'com.chart.app'; minSdk 29; targetSdk 34; versionCode 1; versionName '1.0' }
+            defaultConfig { applicationId 'com.chart.app'; minSdk 29; targetSdk 34; versionCode ${{ github.run_number }}; versionName '1.${{ github.run_number }}' }
+            signingConfigs { debug { storeFile file('debug.p12'); storeType 'pkcs12'; storePassword 'chartapp'; keyAlias 'k'; keyPassword 'chartapp' } }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -65,6 +67,11 @@ jobs:
               setContentView(web);
               web.getSettings().setJavaScriptEnabled(true);
               web.getSettings().setDomStorageEnabled(true);
+              web.addJavascriptInterface(new Object() {
+                @JavascriptInterface public void save(String url) {
+                  runOnUiThread(() -> MainActivity.this.save(url));
+                }
+              }, "Android");
               web.setWebChromeClient(new WebChromeClient() {
                 @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                   if (pick != null) pick.onReceiveValue(null);
