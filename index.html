@@ -20,26 +20,35 @@ small{display:block;opacity:.75}
 <body>
 <h1>Разбор графика по скриншоту</h1>
 <label>API-ключ Gemini (бесплатный, aistudio.google.com)<input id="key" type="password" autocomplete="off"></label>
-<label>Модель<input id="model" value="gemini-3.8-flash"></label>
+<label>Модель<input id="model" value="gemini-3.6-flash"></label>
 <label>Скриншот (должна быть видна шкала цен)<input id="file" type="file" accept="image/*"></label>
+<label>Депозит, USDT (необязательно)<input id="dep" type="number" inputmode="decimal"></label>
+<label>Риск на сделку, %<input id="risk" type="number" inputmode="decimal" value="1"></label>
 <button id="go">Проанализировать</button>
 <small>Это не финансовый совет. Уровни предлагает ИИ, он может ошибаться в цифрах и направлении.</small>
 <p id="out" aria-live="polite"></p>
-<canvas id="cv" hidden></canvas>
-<a id="save" hidden download="analysis.png">Скачать картинку с уровнями</a>
+<div id="pics"></div>
 <script>
 const $ = id => document.getElementById(id);
-try { $('key').value = localStorage.getItem('gkey') || ''; } catch (e) {}
+// ключ и настройки сохраняются сразу при вводе
+for (const id of ['key','model','dep','risk']) {
+  const k = id === 'key' ? 'gkey' : 'cfg_' + id;
+  try { $(id).value = localStorage.getItem(k) || $(id).value; } catch (e) {}
+  $(id).oninput = () => { try { localStorage.setItem(k, $(id).value); } catch (e) {} };
+}
 
 const PROMPT = `Ты осторожный технический аналитик. Разбери скриншот графика.
 Оцени тренд, уровни поддержки и сопротивления, свечные и графические паттерны, структуру рынка.
 Индикаторы оценивай только те, что реально видны на картинке; не выдумывай их значения.
 Если чёткой сделки нет или цены не читаются, верни side "WAIT". Это нормальный ответ.
-Сделку предлагай только при соотношении риск/прибыль не хуже 1:1.5.
+Предлагай сделки с риск/прибыль не хуже 1:1.5, максимум две.
+В боковике дай отложенные варианты: покупка у поддержки и/или продажа у сопротивления (или на подтверждённом пробое), с условием входа.
+Не выдумывай сделку, если цены не читаются: тогда plans пустой.
 Ответь только JSON:
-{"symbol":"","timeframe":"","side":"BUY|SELL|WAIT","entry":0,"stop":0,"take":0,
+{"symbol":"","timeframe":"","summary":"BUY|SELL|WAIT|БОКОВИК","support":0,"resistance":0,
+"plans":[{"side":"BUY|SELL","condition":"когда входить, по-русски","entry":0,"stop":0,"take":0}],
 "axis":[{"price":0,"y":0},{"price":0,"y":0}],
-"analysis":"по-русски: тренд, паттерны, индикаторы, стратегия, когда сделка отменяется"}
+"analysis":"по-русски: тренд, паттерны, индикаторы, стратегия, когда сделки отменяются"}
 axis: две далеко стоящие друг от друга подписи на шкале цен; y - центр подписи, от 0 (верх картинки) до 1000 (низ).`;
 
 $('go').onclick = async () => {
@@ -47,29 +56,37 @@ $('go').onclick = async () => {
   if (!key || !file) { $('out').textContent = 'Вставьте ключ и выберите скриншот.'; return; }
   try { localStorage.setItem('gkey', key); } catch (e) {}
   $('go').disabled = true;
-  $('cv').hidden = $('save').hidden = true;
+  $('pics').textContent = '';
   $('out').textContent = 'Анализирую…';
   try {
     const url = await new Promise((ok, no) => {
       const r = new FileReader();
       r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file);
     });
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' +
-      encodeURIComponent($('model').value.trim()) + ':generateContent', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: PROMPT },
-          { inline_data: { mime_type: file.type, data: url.split(',')[1] } }] }],
-        generationConfig: { responseMimeType: 'application/json' }
-      })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message || res.status);
+    let data, error;
+    // если модель перегружена, пробуем запасные
+    for (const m of new Set([$('model').value.trim(), 'gemini-3.8-flash', 'gemini-3.5-flash-lite'])) {
+      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' +
+        encodeURIComponent(m) + ':generateContent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: PROMPT },
+            { inline_data: { mime_type: file.type || 'image/jpeg', data: url.split(',')[1] } }] }],
+          generationConfig: { responseMimeType: 'application/json' }
+        })
+      });
+      const json = await res.json();
+      if (res.ok) { data = json; data.used = m; break; }
+      error = json.error?.message || res.status;
+      if (![404, 429, 500, 503].includes(res.status)) break;
+    }
+    if (!data) throw new Error(error);
     const a = JSON.parse(data.candidates[0].content.parts.map(p => p.text || '').join(''));
     const img = new Image();
     img.src = url;
     await img.decode();
+    a.used = data.used;
     draw(img, a);
   } catch (e) {
     $('out').textContent = 'Не получилось: ' + e.message + '. Проверьте ключ и модель или попробуйте позже.';
@@ -78,40 +95,62 @@ $('go').onclick = async () => {
 };
 
 function draw(img, a) {
-  const head = `${a.symbol} ${a.timeframe}: ${a.side}\n`;
-  let text = head + '\n' + a.analysis;
   const [p, q] = a.axis || [];
-  const nums = [a.entry, a.stop, a.take].map(Number);
-  const [en, sl, tp] = nums;
-  const sane = (a.side === 'BUY' && sl < en && en < tp) || (a.side === 'SELL' && tp < en && en < sl);
-  if (a.side !== 'WAIT' && sane && p && q && p.price !== q.price) {
-    const rr = Math.abs(tp - en) / Math.abs(en - sl);
-    text = head + `Вход: ${en}\nСтоп: ${sl}\nТейк: ${tp}\nРиск/прибыль: 1:${rr.toFixed(1)}\n\n` + a.analysis;
-    const c = $('cv'), g = c.getContext('2d');
-    c.width = img.width; c.height = img.height;
-    g.drawImage(img, 0, 0);
-    const size = Math.max(14, img.width / 45);
-    g.font = `bold ${size}px sans-serif`;
-    g.lineWidth = Math.max(2, img.width / 400);
-    [['Вход', en, '#2456c9'], ['Стоп', sl, '#d32f2f'], ['Тейк', tp, '#138a4b']].forEach(([name, price, color]) => {
-      // перевод цены в пиксели по двум подписям шкалы (линейная шкала)
-      const y = (p.y + (price - p.price) * (q.y - p.y) / (q.price - p.price)) / 1000 * c.height;
-      const inside = y >= 0 && y <= c.height;
-      const yy = Math.min(Math.max(y, size + 8), c.height - 2);
-      const label = `${name} ${price}` + (inside ? '' : ' (за кадром)');
-      g.strokeStyle = g.fillStyle = color;
-      g.setLineDash(inside ? [] : [8, 8]);
-      g.beginPath(); g.moveTo(0, yy); g.lineTo(c.width, yy); g.stroke();
-      g.fillRect(0, yy - size - 8, g.measureText(label).width + 12, size + 8);
-      g.fillStyle = '#fff';
-      g.fillText(label, 6, yy - 6);
-    });
-    c.hidden = $('save').hidden = false;
-    $('save').href = c.toDataURL('image/png');
-  } else if (a.side !== 'WAIT') {
-    text = head + '\nУровни получились противоречивыми, поэтому не нарисованы. Повторите с более чётким скриншотом.\n\n' + a.analysis;
-  }
+  const scale = p && q && p.price !== q.price && p.y !== q.y;
+  let text = `${a.symbol} ${a.timeframe}: ${a.summary}\nМодель: ${a.used}\n\n${a.analysis}`;
+  const plans = (a.plans || []).filter(t => {
+    const [e, s, k] = [t.entry, t.stop, t.take].map(Number);
+    return e > 0 && s > 0 && k > 0 && (t.side === 'BUY' ? s < e && e < k : t.side === 'SELL' && k < e && e < s);
+  }).slice(0, 2);
+  const levels = [['Поддержка', a.support, '#b26a00'], ['Сопротивление', a.resistance, '#7b3fbf']];
+  (plans.length ? plans : [null]).forEach((t, i) => {
+    let title = 'Уровни без сделки', lines = levels;
+    if (t) {
+      const dist = Math.abs(t.entry - t.stop), rr = Math.abs(t.take - t.entry) / dist;
+      title = `Вариант ${i + 1}: ${t.side}. ${t.condition}`;
+      text += `\n\n${title}\nВход ${t.entry}, стоп ${t.stop}, тейк ${t.take}, риск/прибыль 1:${rr.toFixed(1)}`;
+      const money = $('dep').value * $('risk').value / 100;
+      if (money > 0) {
+        const qty = money / dist;
+        text += `\nОбъём: ${qty.toPrecision(3)} монет (позиция ≈ ${(qty * t.entry).toFixed(0)} USDT), риск ≈ ${money.toFixed(2)} USDT без комиссий`;
+      }
+      lines = [['Вход', t.entry, '#2456c9'], ['Стоп', t.stop, '#d32f2f'], ['Тейк', t.take, '#138a4b']];
+    }
+    if (scale) picture(img, p, q, title, lines.filter(l => Number(l[1]) > 0));
+  });
+  if (!scale) text += '\n\nШкала цен не читается, поэтому линии не нарисованы.';
   $('out').textContent = text;
+}
+
+function picture(img, p, q, title, lines) {
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = img.width; c.height = img.height;
+  g.drawImage(img, 0, 0);
+  const size = Math.max(14, img.width / 45);
+  g.font = `bold ${size}px sans-serif`;
+  g.lineWidth = Math.max(2, img.width / 400);
+  lines.forEach(([name, price, color]) => {
+    const y = (p.y + (price - p.price) * (q.y - p.y) / (q.price - p.price)) / 1000 * c.height;
+    const inside = y >= 0 && y <= c.height;
+    const yy = Math.min(Math.max(y, size + 8), c.height - 2);
+    const label = `${name} ${price}` + (inside ? '' : ' (за кадром)');
+    g.strokeStyle = g.fillStyle = color;
+    g.setLineDash(inside ? [] : [8, 8]);
+    g.beginPath(); g.moveTo(0, yy); g.lineTo(c.width, yy); g.stroke();
+    g.fillRect(0, yy - size - 8, g.measureText(label).width + 12, size + 8);
+    g.fillStyle = '#fff';
+    g.fillText(label, 6, yy - 6);
+  });
+  const head = document.createElement('p'), btn = document.createElement('button');
+  head.textContent = title;
+  btn.textContent = 'Сохранить скриншот';
+  btn.onclick = () => {
+    const png = c.toDataURL('image/png');
+    if (window.Android) return Android.save(png);
+    const link = document.createElement('a');
+    link.href = png; link.download = 'analysis.png'; link.click();
+  };
+  $('pics').append(head, c, btn);
 }
 </script>
 </body>
